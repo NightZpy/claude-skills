@@ -648,7 +648,8 @@ button.tile:hover{border-color:var(--line-strong,var(--ink-3))}
       list.append(li);
     }
     const picked = RUN.actions.filter(a => (states[a.id] || {}).state === "selected").length;
-    sendBtn.disabled = readOnly || picked === 0;
+    const pending = request && request.runId === RUN.runId && ["requested", "working"].includes(request.status);
+    sendBtn.disabled = readOnly || picked === 0 || pending;
     sendL.textContent = picked ? `Enviar al agente (${picked})` : "Enviar al agente";
   }
 
@@ -684,6 +685,10 @@ button.tile:hover{border-color:var(--line-strong,var(--ink-3))}
     try {
       await db.doc("control/request").set({runId: RUN.runId, ids, requestedAt: new Date().toISOString(), status: "requested"});
     } catch { say("No se pudo enviar. Inténtalo de nuevo."); render(); return; }
+    // Mark them sent so the cards change and the button cannot fire the same request twice.
+    for (const id of ids) {
+      try { await db.doc("actions/" + id).update({state: "sent", updatedAt: new Date().toISOString()}); } catch {}
+    }
     // The db write wakes nobody: a comment sent to Claude is what notifies the
     // session watching this artifact. Without it, the viewer tells the agent.
     let woke = false;
@@ -715,7 +720,7 @@ button.tile:hover{border-color:var(--line-strong,var(--ink-3))}
     db.collection("actions").where("runId", "==", RUN.runId).onSnapshot(snap => {
       states = {}; for (const d of snap.docs) states[d.id] = d.data(); render();
     }, () => { readOnly = true; render(); say("Se perdió la conexión con los datos de la página. Recarga para volver a marcar."); });
-    db.doc("control/request").onSnapshot(snap => { request = snap.exists ? snap.data() : null; showRequest(); }, () => {});
+    db.doc("control/request").onSnapshot(snap => { request = snap.exists ? snap.data() : null; showRequest(); render(); }, () => {});
   })();
 })();
 </script>
