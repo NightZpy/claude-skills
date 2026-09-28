@@ -242,7 +242,7 @@ def trend_chart(hist):
     if len(hist) < 2:
         return ('<p class="empty">Hace falta más de una ejecución del doctor para dibujar la tendencia. '
                 'Cada ejecución añade una fila a <code>~/.claude/mac-doctor-history.tsv</code>.</p>')
-    W, H, L, R, T, B = 640, 220, 44, 96, 14, 30
+    W, H, L, R, T, B = 640, 170, 44, 96, 12, 28
     xs = [h[0] for h in hist]
     x0, x1 = min(xs), max(xs) or 1
     series = [("Mac (usado)", [(h[0], h[2]) for h in hist], "s1"),
@@ -318,8 +318,9 @@ def main():
          f"{d['vmdisk'][0]} de {d['vmdisk'][1]} GB" if d.get("vmdisk") else "sin Colima", lvl(vm_pct, 80, 90)),
     ]
     tiles_html = "".join(
-        f'<div class="tile {l}">{icon(i)}<div><p class="t-k">{esc(k)}</p><p class="t-v">{esc(v)}</p>'
-        f'<p class="t-s">{esc(s)}</p></div>{status(l)}</div>' for i, k, v, s, l in tiles)
+        f'<button type="button" class="tile {l}" data-tab="{"recursos" if i in ("cpu", "ram") else "disco"}">{icon(i)}'
+        f'<span><span class="t-k">{esc(k)}</span><span class="t-v">{esc(v)}</span>'
+        f'<span class="t-s">{esc(s)}</span></span>{status(l)}</button>' for i, k, v, s, l in tiles)
 
     # CPU detail
     if cpu["usage"]:
@@ -417,6 +418,7 @@ TEMPLATE = r"""<title>Pulso del Mac</title>
   --s1:#3987E5; --s2:#D95926; --s3:#199E70; --idle:#39404B;
   --ok:#46B874; --ok-soft:#173424; --warn:#E3A43E; --warn-soft:#3A2B12; --crit:#EF6B5E; --crit-soft:#3E1C19;
   --focus:#6DA7EC; }
+[hidden]{display:none!important}
 body{background:var(--ground);color:var(--ink);font:15px/1.5 "Instrument Sans",-apple-system,"Segoe UI",sans-serif}
 .wrap{max-width:1040px;margin:0 auto;padding-inline:16px;padding-block:28px 48px;display:grid;gap:22px}
 .mono,code,.cmd,.kick,.hb-v,.t-k{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace}
@@ -432,7 +434,7 @@ header p{margin:0;color:var(--ink-2)}
 .tile{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:14px;display:grid;grid-template-columns:auto 1fr;gap:4px 12px;align-items:start;border-top:3px solid var(--line)}
 .tile.warn{border-top-color:var(--warn)} .tile.crit{border-top-color:var(--crit)} .tile.ok{border-top-color:var(--ok)}
 .tile>.ic{color:var(--ink-2);margin-top:2px}
-.tile p{margin:0}
+.tile>span:not(.chip){display:grid}
 .t-k{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3)}
 .t-v{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.15}
 .t-s{color:var(--ink-2);font-size:13px}
@@ -475,9 +477,9 @@ header p{margin:0;color:var(--ink-2)}
 .chart .dl{fill:var(--ink);font:600 12px "Instrument Sans",sans-serif}
 .plain{margin:0;padding-left:18px;color:var(--ink-2);font-size:13px}
 /* decisions */
-.decide{border-color:var(--s1);border-width:1.5px}
+.decide{border-color:var(--line)}
 .decide-h{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between}
-.decide-h p{margin:4px 0 0;color:var(--ink-2);font-size:14px;max-width:62ch}
+.decide-h p{margin:0;color:var(--ink-2);font-size:14px;max-width:62ch}
 .acts{list-style:none;margin:0;padding:0;display:grid;gap:10px}
 .act{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;padding:12px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
 .act.is-selected{border-color:var(--s1);background:color-mix(in srgb,var(--s1) 7%,var(--surface))}
@@ -504,6 +506,18 @@ button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 details summary{cursor:pointer;color:var(--ink-2);font-size:14px}
 details pre{font-size:12px;overflow-x:auto;background:var(--sunk);color:var(--ink);padding:12px;border-radius:8px;max-height:420px}
 footer{font:12px "JetBrains Mono",monospace;color:var(--ink-3)}
+.tabs{position:sticky;top:env(safe-area-inset-top,0px);z-index:2;display:flex;gap:4px;overflow-x:auto;background:var(--ground);padding-block:6px;border-bottom:1px solid var(--line)}
+.tab{background:transparent;color:var(--ink-2);border:1px solid transparent;border-radius:8px;padding:8px 12px;font-weight:600;white-space:nowrap}
+.tab .ic{width:17px;height:17px}
+.tab[aria-selected="true"]{background:var(--surface);color:var(--ink);border-color:var(--line)}
+.tab[aria-selected="true"] .ic{color:var(--s1)}
+.tab:hover{color:var(--ink)}
+.count{font:600 11px "JetBrains Mono",monospace;background:var(--sunk);color:var(--ink-2);border-radius:999px;padding:1px 7px}
+button.tile{font:inherit;text-align:left;cursor:pointer;width:100%}
+button.tile:hover{border-color:var(--line-strong,var(--ink-3))}
+.span2{grid-column:1/-1}
+.act .why{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.acts{grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));align-items:start}
 @media (prefers-reduced-motion:no-preference){.act{transition:border-color .15s,background .15s}}
 </style>
 <div class="wrap">
@@ -515,21 +529,23 @@ footer{font:12px "JetBrains Mono",monospace;color:var(--ink-3)}
 
 <section class="tiles" aria-label="Resumen">{{TILES}}</section>
 
-<section class="panel decide" id="decisiones">
+<nav class="tabs" role="tablist" aria-label="Secciones">
+  <button type="button" role="tab" class="tab" id="tab-decisiones" aria-controls="decisiones">{{I_TERM}}Decisiones<span class="count">{{NACT}}</span></button>
+  <button type="button" role="tab" class="tab" id="tab-recursos" aria-controls="recursos">{{I_CPU}}CPU y memoria</button>
+  <button type="button" role="tab" class="tab" id="tab-disco" aria-controls="disco">{{I_DISK}}Disco y Docker</button>
+  <button type="button" role="tab" class="tab" id="tab-hallazgos" aria-controls="hallazgos">{{I_ALERT}}Hallazgos<span class="count">{{NFIND}}</span></button>
+</nav>
+
+<section class="panel decide tp" id="decisiones" role="tabpanel" aria-labelledby="tab-decisiones">
   <div class="decide-h">
-    <div>
-      <h2>{{I_TERM}}Decisiones</h2>
-      <p>Marca lo que quieres que el agente aplique. Tus marcas se guardan al momento; el agente las lee, revisa que sigan siendo válidas, las aplica y deja aquí el resultado de cada una.</p>
-    </div>
-    <div class="bar">
-      <button id="send" type="button" disabled>{{I_SEND}}<span id="send-l">Enviar al agente</span></button>
-    </div>
+    <p>Marca lo que quieres que el agente aplique. Se guarda al momento; el agente revisa que siga siendo válido, lo aplica y deja aquí el resultado.</p>
+    <button id="send" type="button" disabled>{{I_SEND}}<span id="send-l">Enviar al agente</span></button>
   </div>
   <p class="notice" id="status" hidden></p>
   <ul class="acts" id="acts"></ul>
 </section>
 
-<div class="grid2">
+<div class="grid2 tp" id="recursos" role="tabpanel" aria-labelledby="tab-recursos" hidden>
   <section class="panel"><h2>{{I_CPU}}CPU</h2>
     {{CPU_STACK}}{{LOAD}}
     <p class="sub">Procesos que más CPU usan</p>{{CPU_BARS}}
@@ -538,13 +554,15 @@ footer{font:12px "JetBrains Mono",monospace;color:var(--ink-3)}
     {{RAM_STACK}}{{SWAP}}
     <p class="sub">RAM por aplicación (suma de procesos)</p>{{RAM_BARS}}
   </section>
-  <section class="panel"><h2>{{I_DISK}}Disco</h2>{{DISK}}{{COLIMA}}</section>
-  <section class="panel"><h2>{{I_BOX}}Docker por dentro</h2>{{DOCKER}}</section>
 </div>
 
-<section class="panel"><h2>{{I_TREND}}Tendencia del disco</h2>{{TREND}}{{TREND_LINES}}</section>
+<div class="grid2 tp" id="disco" role="tabpanel" aria-labelledby="tab-disco" hidden>
+  <section class="panel"><h2>{{I_DISK}}Disco</h2>{{DISK}}{{COLIMA}}</section>
+  <section class="panel"><h2>{{I_BOX}}Docker por dentro</h2>{{DOCKER}}</section>
+  <section class="panel span2"><h2>{{I_TREND}}Tendencia del disco</h2>{{TREND}}{{TREND_LINES}}</section>
+</div>
 
-<section class="panel"><h2>{{I_ALERT}}Hallazgos ({{NFIND}}) y notas</h2>
+<section class="panel tp" id="hallazgos" role="tabpanel" aria-labelledby="tab-hallazgos" hidden>
   <ul class="flist">{{FINDINGS}}{{INFO}}</ul>
   <details><summary>Salida completa del doctor</summary><pre>{{RAW}}</pre></details>
 </section>
@@ -552,6 +570,32 @@ footer{font:12px "JetBrains Mono",monospace;color:var(--ink-3)}
 <footer>~/.claude/skills/mac-doctor · {{NACT}} acciones propuestas · generado {{NOW}}</footer>
 </div>
 
+
+<script>
+(() => {
+  const tabs = [...document.querySelectorAll(".tab")];
+  const show = id => {
+    for (const t of tabs) {
+      const on = t.getAttribute("aria-controls") === id;
+      t.setAttribute("aria-selected", on); t.tabIndex = on ? 0 : -1;
+      document.getElementById(t.getAttribute("aria-controls")).hidden = !on;
+    }
+    try { localStorage.setItem("mac-doctor-tab", id); } catch {}
+  };
+  tabs.forEach((t, i) => {
+    t.addEventListener("click", () => show(t.getAttribute("aria-controls")));
+    t.addEventListener("keydown", e => {
+      const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+      if (d) { const n = tabs[(i + d + tabs.length) % tabs.length]; n.focus(); n.click(); }
+    });
+  });
+  document.querySelectorAll("[data-tab]").forEach(b => b.addEventListener("click", () => show(b.dataset.tab)));
+  const ids = tabs.map(t => t.getAttribute("aria-controls"));
+  let start = location.hash.slice(1);
+  if (!ids.includes(start)) { try { start = localStorage.getItem("mac-doctor-tab"); } catch {} }
+  show(ids.includes(start) ? start : "decisiones");
+})();
+</script>
 <script id="run" type="application/json">{{PAYLOAD}}</script>
 <script>
 (() => {
