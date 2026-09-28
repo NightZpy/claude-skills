@@ -23,6 +23,8 @@ HOME = Path.home()
 LAST = HOME / ".claude/mac-doctor-last.txt"
 HIST = HOME / ".claude/mac-doctor-history.tsv"
 OUT = HOME / ".claude/mac-doctor-report/index.html"
+# Follow-ups the agent left open (investigations, root causes): shown as decisions too.
+PENDING = HOME / ".claude/mac-doctor-pending.json"
 
 esc = html.escape
 
@@ -297,6 +299,13 @@ def main():
     ncpu = int(run(["sysctl", "-n", "hw.ncpu"]) or 1)
 
     actions = [a for f in d["findings"] + d["info"] for a in f["actions"]]
+    try:
+        followups = json.loads(PENDING.read_text())
+    except (OSError, ValueError):
+        followups = []
+    for f in followups:
+        actions.append({"id": f["id"], "title": f["title"], "finding": f.get("finding", ""), "command": f.get("command", ""),
+                        "note": "", "sudo": False, "selectable": True, "kind": "followup"})
     seen, uniq = set(), []
     for a in actions:
         if a["id"] not in seen:
@@ -630,6 +639,7 @@ button.tile:hover{border-color:var(--line-strong,var(--ink-3))}
       if (a.command) li.append(el("pre", "cmd", a.command));
       const meta = el("div", "meta");
       if (s !== "pending") meta.append(el("span", "chip " + (CHIP[s] || ""), LABEL[s] || s));
+      if (a.kind === "followup") meta.append(el("span", "chip warn", "Pendiente de la sesión anterior"));
       if (a.sudo) meta.append(el("span", "chip sudo", "Requiere sudo: lo ejecutas tú"));
       if (!a.selectable) meta.append(el("span", "chip", "Necesita datos a mano: no se puede marcar"));
       if (a.note) meta.append(el("span", "why", a.note));
