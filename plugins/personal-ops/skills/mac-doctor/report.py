@@ -673,8 +673,20 @@ button.tile:hover{border-color:var(--line-strong,var(--ink-3))}
     sendBtn.disabled = true;
     try {
       await db.doc("control/request").set({runId: RUN.runId, ids, requestedAt: new Date().toISOString(), status: "requested"});
-      say(`Enviadas ${ids.length} decisiones. Dile al agente en la terminal:`, true);
-    } catch { say("No se pudo enviar. Inténtalo de nuevo."); }
+    } catch { say("No se pudo enviar. Inténtalo de nuevo."); render(); return; }
+    // The db write wakes nobody: a comment sent to Claude is what notifies the
+    // session watching this artifact. Without it, the viewer tells the agent.
+    let woke = false;
+    try {
+      const comments = window.claude && window.claude.use ? await window.claude.use("comments") : null;
+      if (comments && await comments.canSendToClaude() === "available") {
+        await comments.sendToClaude({anchor: await comments.anchorFor(sendBtn),
+          text: `mac-doctor: ${PHRASE} (runId ${RUN.runId}, ${ids.length} acciones: ${ids.join(", ")})`});
+        woke = true;
+      }
+    } catch {}
+    if (woke) say(`Enviadas ${ids.length} decisiones al agente. Verás aquí el resultado de cada una.`);
+    else say(`Guardadas ${ids.length} decisiones, pero no hay una sesión de Claude escuchando. Dile al agente en la terminal:`, true);
     render();
   });
 
@@ -682,7 +694,7 @@ button.tile:hover{border-color:var(--line-strong,var(--ink-3))}
     if (!request || request.runId !== RUN.runId) return;
     if (request.status === "working") say("El agente está aplicando tus decisiones…");
     else if (request.status === "done") say(request.summary || "El agente terminó. El resultado de cada acción está debajo.");
-    else say(`Enviadas ${(request.ids || []).length} decisiones. Dile al agente en la terminal:`, true);
+    else say(`Enviadas ${(request.ids || []).length} decisiones; esperando al agente. Si no responde, díselo en la terminal:`, true);
   }
 
   render();
