@@ -527,6 +527,8 @@ button.tile:hover{border-color:var(--line-strong,var(--ink-3))}
 .span2{grid-column:1/-1}
 .act .why{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .acts{grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));align-items:start}
+.done-wrap{grid-column:1/-1;list-style:none}
+.done summary{cursor:pointer;color:var(--ink-2);font-size:14px;margin-bottom:10px}
 @media (prefers-reduced-motion:no-preference){.act{transition:border-color .15s,background .15s}}
 </style>
 <div class="wrap">
@@ -614,7 +616,7 @@ button.tile:hover{border-color:var(--line-strong,var(--ink-3))}
   const sendBtn = document.getElementById("send");
   const sendL = document.getElementById("send-l");
   const PHRASE = "aplica las decisiones del artifact de mac-doctor";
-  let db = null, states = {}, request = null, busy = new Set(), readOnly = true;
+  let db = null, states = {}, request = null, busy = new Set(), readOnly = true, doneOpen = false;
 
   const LABEL = {selected: "Marcada", sent: "Enviada", running: "Aplicando…", applied: "Aplicada", failed: "Falló", skipped: "Omitida"};
   const CHIP = {selected: "sel", sent: "sel", running: "warn", applied: "ok", failed: "crit", skipped: ""};
@@ -624,8 +626,18 @@ button.tile:hover{border-color:var(--line-strong,var(--ink-3))}
 
   function render() {
     list.replaceChildren();
-    if (!RUN.actions.length) { list.append(el("li", "empty", "Esta ejecución no propuso ninguna acción.")); }
-    for (const a of RUN.actions) {
+    const finished = a => ["applied", "failed", "skipped"].includes((states[a.id] || {}).state);
+    const open = RUN.actions.filter(a => !finished(a)), closed = RUN.actions.filter(finished);
+    if (!open.length) { list.append(el("li", "empty", RUN.actions.length ? "No queda nada por decidir en esta ejecución." : "Esta ejecución no propuso ninguna acción.")); }
+    // Finished actions leave the list; they stay readable in a folded "Hechas" block.
+    let doneList = null;
+    if (closed.length) {
+      const d = el("details", "done"); d.open = doneOpen;
+      d.addEventListener("toggle", () => { doneOpen = d.open; });
+      d.append(el("summary", null, `Hechas (${closed.length})`)); doneList = el("ul", "acts"); d.append(doneList);
+      const wrap = el("li", "done-wrap"); wrap.append(d); list.append(wrap);
+    }
+    for (const a of [...open, ...closed]) {
       const st = states[a.id] || {};
       const s = st.state || "pending";
       const li = el("li", "act is-" + s);
@@ -645,7 +657,7 @@ button.tile:hover{border-color:var(--line-strong,var(--ink-3))}
       if (a.note) meta.append(el("span", "why", a.note));
       if (meta.childNodes.length) li.append(meta);
       if (st.result) li.append(el("p", "out", st.result));
-      list.append(li);
+      (finished(a) ? doneList : list).insertBefore(li, finished(a) ? null : list.querySelector(".done-wrap"));
     }
     const picked = RUN.actions.filter(a => (states[a.id] || {}).state === "selected").length;
     const pending = request && request.runId === RUN.runId && ["requested", "working"].includes(request.status);
