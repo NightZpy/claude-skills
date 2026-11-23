@@ -5,12 +5,39 @@ description: Use whenever code needs an independent review — reviewing the wor
 
 # Review policy — Codex reviews, I triage
 
-Code review goes to **Codex**, not to an inline self-review. The reviewer must be
+Code review goes to **Codex** (or the tier's reviewers below), not to an inline self-review. The reviewer must be
 independent: an agent reviewing its own diff in the same context reliably
 rubber-stamps it.
 
 The reviewer produces findings. **I triage them and decide what to apply** — a
 passing review is not an approval, and neither is a failing one a mandate.
+
+## How much review: the tier decides (quota is finite)
+
+Tokens are not unlimited here, so the **tier of the change** decides how many reviews, by whom, and at what effort.
+Never one fleet for everything. Classify by what the diff touches; **the highest tier that applies wins**.
+
+| Tier | The diff touches | Review | Effort |
+|---|---|---|---|
+| **T0** | docs, skill text, CSS, tests only | tests (and the commit security hook if the harness has one). No reviewer. | none |
+| **T1** | UI logic, additive read-only output, small internal refactors | **1** Codex review; Sonnet only if Codex is over its limit | medium |
+| **T2** | server behaviour, stored state, chat or process lifecycle, parsing or printing text that other agents wrote and an agent will read, later changes to a T3 capability | **Codex** review + **1 Sonnet** on the failure and rollback paths | high |
+| **T3** | who counts as the user, permission levels, sandbox, trust, secrets, removing a Mac click, a **new** capability that kills, deletes or moves user data | Fable (advisor) **once on the design, before coding**, then **1 Opus** security review + Codex adversarial | high (xhigh for Opus) |
+
+- **Codex first** (it spends no Claude quota): `node "$CODEX" review` / `adversarial-review`, or, without the plugin,
+  `peers.mjs spawn codex <name> "<read-only brief>" --model <top> --effort high` (delete the child when it reports).
+- **Haiku** only for yes/no checks ("does the new test fail without the change?"), never as the only reviewer above T0.
+- **Sonnet** for correctness and edge cases; **Opus** where being wrong means someone gains authority or data is lost;
+  **Fable** for design questions, not for line-by-line review.
+- **At most 2 rounds.** Round 2 sees only the fix diff and goes to the **same reviewer** (SendMessage), not a new agent.
+- **No voting fleets, no parallel duplicates.** Aim at ≤2 reviewer runs per branch (T0: none). Brief a reviewer with
+  `git show <sha>` and the question, not a tour of the repo: the fixed overhead is most of the cost.
+- **T3 never downgrades for quota**: it waits, or goes to the inbox with the choice.
+- **Each repo lists its T3 paths** (functions or files) in its own `CLAUDE.md`; when unsure, go one tier up.
+- The report that says "verified" names **tier, reviewers, rounds**, so whoever merges can check the tier against the paths
+  touched. A reviewer finding that changed code must land in a tier whose reviewers could have produced it; if not,
+  the tier was too low: raise it next time.
+- The tier never replaces triage, and no passing review is an approval (see the end).
 
 ## Resolve the runtime first
 
