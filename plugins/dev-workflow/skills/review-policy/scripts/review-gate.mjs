@@ -42,14 +42,17 @@ export function baseRef(repo) {
   }
   return null;
 }
+// The mode: the strictest of what origin/main and local main say (enforce > observe > off; no file → observe), so a
+// local main can make the gate stricter but never looser than the copy the team shares.
 export function modeFor(repo) {
-  // Full ref names: a local tag or branch called 'main' or 'origin/main' cannot stand in for the base.
-  for (const ref of [baseRef(repo)].filter(Boolean)) {
+  const rank = { off: 0, observe: 1, enforce: 2 }, modes = [];
+  for (const ref of ['refs/remotes/origin/main', 'refs/heads/main', 'refs/remotes/origin/master', 'refs/heads/master']) {
+    if (git(repo, 'rev-parse', '--verify', '-q', ref) === null) continue;
     const txt = git(repo, 'show', `${ref}:.claude/review.json`);
-    if (txt === null) return 'observe';
-    try { const g = JSON.parse(txt).gate; return ['off', 'observe', 'enforce'].includes(g) ? g : 'observe'; } catch { return 'observe'; }
+    let g = 'observe'; if (txt !== null) { try { const v = JSON.parse(txt).gate; g = rank[v] !== undefined ? v : 'observe'; } catch { /* unreadable: observe */ } }
+    modes.push(g);
   }
-  return 'observe';
+  return modes.length ? modes.reduce((a, b) => rank[b] > rank[a] ? b : a) : 'observe';
 }
 
 const logFile = repo => path.join(path.resolve(repo, git(repo, 'rev-parse', '--git-common-dir') || '.git'), 'review-gate.log');   // shared by all worktrees
