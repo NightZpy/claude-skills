@@ -4,14 +4,14 @@
     "name": "NightZpy"
   },
   "metadata": {
-    "description": "Hand-authored Claude Code skills, split into five installable plugins so you only load what you use.",
-    "version": "1.6.0"
+    "description": "Hand-authored Claude Code skills, split into six installable plugins so you only load what you use.",
+    "version": "1.29.0"
   },
   "plugins": [
     {
       "name": "orchestration",
-      "description": "How work gets routed: plan-big-execute-small (advisor/executor orchestration), ask (Q&A delegated to a clean cheap subagent), advisor-tool (the Claude API advisor tool), decision-inbox (agents post questions and blind tests to one artifact the human answers asynchronously).",
-      "version": "1.4.0",
+      "description": "How work gets routed: plan-big-execute-small (advisor/executor orchestration), ask (Q&A delegated to a clean cheap subagent), advisor-tool (the Claude API advisor tool), decision-inbox (agents post questions, reviews and blind tests to one artifact the human answers asynchronously, in a mail-style or classic layout with search).",
+      "version": "1.28.0",
       "author": {
         "name": "NightZpy"
       },
@@ -52,6 +52,15 @@
         "name": "NightZpy"
       },
       "source": "./plugins/review-tools"
+    },
+    {
+      "name": "context-watch",
+      "description": "Tells a session how full its context window is (percent of the model window, configurable): warns it to wrap up, past the limit lets running work finish and starts nothing new until it hands off, and feeds the handoff back after /clear.",
+      "version": "1.0.0",
+      "author": {
+        "name": "NightZpy"
+      },
+      "source": "./plugins/context-watch"
     }
   ]
 }
