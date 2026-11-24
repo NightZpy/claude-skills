@@ -27,7 +27,7 @@ ok(/mode now: enforce/.test(rep) && /BLOCKED/.test(rep) && /no valid Verified: t
 const rg = spawnSync(process.execPath, [G, 'range', 'main..work', repo], { encoding: 'utf8' });
 ok(rg.status === 1 && /2 commits, 1 without/.test(rg.stdout) && /no trailer 3/.test(rg.stdout), 'range lists the branch commits with no trailer and fails (merge-time check)', rg.stdout + rg.stderr);
 ok(spawnSync(process.execPath, [G, 'range', 'main;rm', repo], { encoding: 'utf8' }).status === 64, 'range refuses anything but <base>..<head>');
-ok(M.judge('fixup! x', 'enforce').ok && M.judge('Merge branch y', 'enforce').ok, 'merge and fixup commits are not asked for a trailer');
+ok(M.judge('fixup! x', 'enforce', 0, { inHook: true }).ok && M.judge('Merge branch y', 'enforce', 0, { merging: true }).ok && !M.judge('Merge my feature', 'enforce').ok && !M.judge('fixup! x', 'enforce').ok, 'a real merge and a fixup at commit time pass; a "Merge" title or an unsquashed fixup on the base do not');
 ok(!M.judge('x\n\nVerified:\ntier=T2', 'enforce').ok && M.judge('x\n\nVerified: tier=T9\nVerified: tier=T1 ok', 'enforce').ok, 'the trailer is one line; any valid one counts');
 // pass-after-2 is for the next commit only
 git('checkout', '-q', 'work'); const c4 = commit('no trailer 4'), c5 = commit('no trailer 5'), c6 = commit('no trailer 6');
@@ -46,5 +46,8 @@ g2('init', '-q', '-b', 'main'); fs.writeFileSync(path.join(r2, '.git/hooks/commi
 spawnSync(process.execPath, [G, 'install', r2]); fs.writeFileSync(path.join(r2, 'f'), '1'); g2('add', '.');
 ok(g2('commit', '-q', '-m', 'nope').status !== 0 && g2('commit', '-q', '-m', 'ok\n\nVerified: none — first commit').status === 0, 'an existing commit-msg hook keeps running before the gate');
 fs.rmSync(r2, { recursive: true, force: true });
+const r3 = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'rg3-'))); spawnSync('git', ['-C', r3, 'init', '-q', '-b', 'main']); spawnSync('git', ['-C', r3, 'config', 'core.hooksPath', '.husky']);
+ok(spawnSync(process.execPath, [G, 'install', r3]).status === 66 && !fs.existsSync(path.join(r3, '.husky/commit-msg')), 'a hooks folder inside the tree is refused (nothing written into the repo)');
+fs.rmSync(r3, { recursive: true, force: true });
 fs.rmSync(repo, { recursive: true, force: true });
 console.log(fails ? `${fails} FAILED` : 'ALL PASS'); process.exit(fails ? 1 : 0);

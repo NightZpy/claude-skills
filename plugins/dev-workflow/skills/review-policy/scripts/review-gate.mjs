@@ -18,9 +18,11 @@ const git = (repo, ...a) => { const r = spawnSync('git', ['-C', repo, ...a], { e
 export const TRAILER = /^Verified:[ \t]*(.+)$/gim;   // one line; any valid one counts
 
 // The verdict for one commit message, pure: { ok, reason }.
-export function judge(message, mode, blocksThisSession = 0) {
+export function judge(message, mode, blocksThisSession = 0, { merging = false, inHook = false } = {}) {
   const body = String(message || '').split('\n').filter(l => !l.startsWith('#')).join('\n');
-  if (/^(Merge |fixup! |squash! |amend! )/.test(body)) return { ok: true, reason: 'merge or fixup commit' };   // folded or recorded elsewhere
+  // A real merge (MERGE_HEAD present) is not asked; a fixup!/squash! is let through at commit time (it gets folded) but
+  // not when it reaches the base unsquashed (range/report judge without inHook).
+  if (merging || (inHook && /^(fixup|squash|amend)! /.test(body))) return { ok: true, reason: merging ? 'merge commit' : 'fixup commit' };
   const all = [...body.matchAll(TRAILER)].map(x => x[1].trim()), m = all.length ? [null, all[0]] : null;
   const verified = all.some(v => /^none\b/i.test(v) ? /^none[ \t]*[—–-]+[ \t]*\S{3,}/i.test(v) : /tier=T[0-4]\b/i.test(v));
   if (mode === 'off' || verified) return { ok: true, reason: verified ? 'verified' : 'gate off' };
@@ -61,7 +63,9 @@ if (import.meta.url === self) {
     if (!dir) { console.error(`${repo} is not a git repository`); process.exit(65); }
     // --git-path hooks honours core.hooksPath and linked worktrees (their hooks live in the common dir).
     const hooks = path.resolve(repo, git(repo, 'rev-parse', '--git-path', 'hooks')), hook = path.join(hooks, 'commit-msg'); fs.mkdirSync(hooks, { recursive: true });
-    if (git(repo, 'ls-files', '--error-unmatch', hook) !== null) { console.error(`${hook} is tracked by the repo (core.hooksPath into the tree, e.g. .husky): add 'node <review-gate.mjs> check "$1"' to it by hand instead.`); process.exit(66); }
+    const top = git(repo, 'rev-parse', '--show-toplevel'), common = fs.realpathSync(path.resolve(repo, git(repo, 'rev-parse', '--git-common-dir') || '.git')), under = (d, root) => (d + path.sep).startsWith(root + path.sep);
+    const inTree = top && under(hooks, fs.realpathSync(top)) && !under(hooks, common);   // .git/hooks is fine; .husky/ is not
+    if (inTree || git(repo, 'ls-files', '--error-unmatch', hook) !== null) { console.error(`${hook} is inside the repo's tree (core.hooksPath into the tree, e.g. .husky): add 'node <review-gate.mjs> check "$1"' to it by hand instead.`); process.exit(66); }
     // An existing hook keeps running: it is kept as commit-msg.pre-review-gate and called first.
     const prev = hook + '.pre-review-gate';
     if (fs.existsSync(hook) && !fs.readFileSync(hook, 'utf8').includes('review-gate')) { if (fs.existsSync(prev)) { console.error(`${prev} already exists; not overwriting it.`); process.exit(66); } fs.renameSync(hook, prev); }
@@ -72,7 +76,8 @@ if (import.meta.url === self) {
   } else if (cmd === 'check') {
     const repo = git(process.cwd(), 'rev-parse', '--show-toplevel') || process.cwd(), session = process.env.CLAUDE_CODE_SESSION_ID || '';
     let msg = ''; try { msg = fs.readFileSync(arg, 'utf8'); } catch {}
-    const mode = modeFor(repo), v = judge(msg, mode, blocksFor(repo, session));
+    const gd = git(repo, 'rev-parse', '--absolute-git-dir'), merging = !!gd && fs.existsSync(path.join(gd, 'MERGE_HEAD'));
+    const mode = modeFor(repo), v = judge(msg, mode, blocksFor(repo, session), { merging, inHook: true });
     if (!v.ok || v.would) logLine(repo, { mode, session, subject: msg.split('\n')[0].slice(0, 120), reason: v.reason, ...(v.ok ? {} : { blocked: true }) });
     if (!v.ok) { console.error(`review-gate (enforce): ${v.reason}.\nAdd a trailer, e.g.\n  Verified: tier=T2 tests=pass e2e=verify review=sonnet rounds=1\nor explain:  Verified: none — <why>`); process.exit(1); }
     if (v.would) console.error(`review-gate (${mode}): ${v.reason}`);
