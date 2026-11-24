@@ -49,7 +49,7 @@ export function modeFor(repo) {
   for (const ref of ['refs/remotes/origin/main', 'refs/heads/main', 'refs/remotes/origin/master', 'refs/heads/master']) {
     if (git(repo, 'rev-parse', '--verify', '-q', ref) === null) continue;
     const txt = git(repo, 'show', `${ref}:.claude/review.json`);
-    let g = 'observe'; if (txt !== null) { try { const v = JSON.parse(txt).gate; g = rank[v] !== undefined ? v : 'observe'; } catch { /* unreadable: observe */ } }
+    let g = 'observe'; if (txt !== null) { try { const v = JSON.parse(txt).gate; g = Object.hasOwn(rank, v) ? v : 'observe'; /* own keys only: "constructor" is not a mode */ } catch { /* unreadable: observe */ } }
     modes.push(g);
   }
   return modes.length ? modes.reduce((a, b) => rank[b] > rank[a] ? b : a) : 'observe';
