@@ -27,5 +27,24 @@ ok(/mode now: enforce/.test(rep) && /BLOCKED/.test(rep) && /no valid Verified: t
 const rg = spawnSync(process.execPath, [G, 'range', 'main..work', repo], { encoding: 'utf8' });
 ok(rg.status === 1 && /2 commits, 1 without/.test(rg.stdout) && /no trailer 3/.test(rg.stdout), 'range lists the branch commits with no trailer and fails (merge-time check)', rg.stdout + rg.stderr);
 ok(spawnSync(process.execPath, [G, 'range', 'main;rm', repo], { encoding: 'utf8' }).status === 64, 'range refuses anything but <base>..<head>');
+ok(M.judge('fixup! x', 'enforce').ok && M.judge('Merge branch y', 'enforce').ok, 'merge and fixup commits are not asked for a trailer');
+ok(!M.judge('x\n\nVerified:\ntier=T2', 'enforce').ok && M.judge('x\n\nVerified: tier=T9\nVerified: tier=T1 ok', 'enforce').ok, 'the trailer is one line; any valid one counts');
+// pass-after-2 is for the next commit only
+git('checkout', '-q', 'work'); const c4 = commit('no trailer 4'), c5 = commit('no trailer 5'), c6 = commit('no trailer 6');
+ok(c4.status !== 0 && c5.status !== 0 && c6.status === 0, 'after letting one through, counting starts again', [c4.status, c5.status, c6.status]);
+// a linked worktree uses the same hook and log
+const wt = repo + '-wt'; git('worktree', 'add', '-q', '-b', 'wtb', wt, 'main');
+const wgit = (...a) => spawnSync('git', ['-C', wt, ...a], { env: { ...env, CLAUDE_CODE_SESSION_ID: 'S2' }, encoding: 'utf8' });
+fs.appendFileSync(path.join(wt, 'a'), 'w'); wgit('add', '.'); ok(wgit('commit', '-q', '-m', 'from a worktree').status !== 0, 'a commit in a linked worktree is gated too');
+// an orphan hook (script moved) steps aside instead of blocking everything
+const hook = path.join(repo, '.git/hooks/commit-msg'); fs.writeFileSync(hook, fs.readFileSync(hook, 'utf8').replace(/'[^']*review-gate\.mjs'/g, "'/nope/review-gate.mjs'"));
+ok(commit('script gone').status === 0, 'a hook whose script is gone lets the commit through');
+git('worktree', 'remove', '--force', wt);
+// an existing hook is kept and still runs first
+const r2 = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'rg2-'))), g2 = (...a) => spawnSync('git', ['-C', r2, ...a], { env, encoding: 'utf8' });
+g2('init', '-q', '-b', 'main'); fs.writeFileSync(path.join(r2, '.git/hooks/commit-msg'), '#!/bin/sh\ngrep -q ok "$1" || { echo "prev hook says no"; exit 1; }\n', { mode: 0o755 });
+spawnSync(process.execPath, [G, 'install', r2]); fs.writeFileSync(path.join(r2, 'f'), '1'); g2('add', '.');
+ok(g2('commit', '-q', '-m', 'nope').status !== 0 && g2('commit', '-q', '-m', 'ok\n\nVerified: none — first commit').status === 0, 'an existing commit-msg hook keeps running before the gate');
+fs.rmSync(r2, { recursive: true, force: true });
 fs.rmSync(repo, { recursive: true, force: true });
 console.log(fails ? `${fails} FAILED` : 'ALL PASS'); process.exit(fails ? 1 : 0);

@@ -14,14 +14,15 @@
 //                                          trailer (a hook can be skipped: --no-verify, core.hooksPath; this catches it after)
 import fs from 'node:fs'; import path from 'node:path'; import { spawnSync } from 'node:child_process'; import { pathToFileURL } from 'node:url';
 
-const git = (repo, ...a) => { const r = spawnSync('git', ['-C', repo, ...a], { encoding: 'utf8' }); return r.status === 0 ? r.stdout.trim() : null; };
-export const TRAILER = /^Verified:\s*(.+)$/im;
+const git = (repo, ...a) => { const r = spawnSync('git', ['-C', repo, ...a], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }); return r.status === 0 ? r.stdout.trim() : null; };
+export const TRAILER = /^Verified:[ \t]*(.+)$/gim;   // one line; any valid one counts
 
 // The verdict for one commit message, pure: { ok, reason }.
 export function judge(message, mode, blocksThisSession = 0) {
   const body = String(message || '').split('\n').filter(l => !l.startsWith('#')).join('\n');
-  const m = TRAILER.exec(body);
-  const verified = m && (/^none\b/i.test(m[1].trim()) ? /^none\s*[—–-]+\s*\S{3,}/i.test(m[1].trim()) : /tier=T[0-4]\b/i.test(m[1]));
+  if (/^(Merge |fixup! |squash! |amend! )/.test(body)) return { ok: true, reason: 'merge or fixup commit' };   // folded or recorded elsewhere
+  const all = [...body.matchAll(TRAILER)].map(x => x[1].trim()), m = all.length ? [null, all[0]] : null;
+  const verified = all.some(v => /^none\b/i.test(v) ? /^none[ \t]*[—–-]+[ \t]*\S{3,}/i.test(v) : /tier=T[0-4]\b/i.test(v));
   if (mode === 'off' || verified) return { ok: true, reason: verified ? 'verified' : 'gate off' };
   const why = m ? 'Verified: needs tier=T0..T4 (or "none — <why>")' : 'no Verified: trailer';
   if (mode !== 'enforce') return { ok: true, reason: `observe: would block (${why})`, would: true };
@@ -31,7 +32,8 @@ export function judge(message, mode, blocksThisSession = 0) {
 
 // The mode, from the base branch only (origin/main, else main, else master).
 export function modeFor(repo) {
-  for (const ref of ['origin/main', 'main', 'origin/master', 'master']) {
+  // Full ref names: a local tag or branch called 'main' or 'origin/main' cannot stand in for the base.
+  for (const ref of ['refs/remotes/origin/main', 'refs/heads/main', 'refs/remotes/origin/master', 'refs/heads/master']) {
     if (git(repo, 'rev-parse', '--verify', '-q', ref) === null) continue;
     const txt = git(repo, 'show', `${ref}:.claude/review.json`);
     if (txt === null) return 'observe';
@@ -40,10 +42,15 @@ export function modeFor(repo) {
   return 'observe';
 }
 
-function logLine(repo, row) { try { fs.appendFileSync(path.join(git(repo, 'rev-parse', '--absolute-git-dir') || path.join(repo, '.git'), 'review-gate.log'), JSON.stringify({ at: new Date().toISOString(), ...row }) + '\n'); } catch {} }
+const logFile = repo => path.join(path.resolve(repo, git(repo, 'rev-parse', '--git-common-dir') || '.git'), 'review-gate.log');   // shared by all worktrees
+function readLog(repo) { try { return fs.readFileSync(logFile(repo), 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } }
+function logLine(repo, row) { try { fs.appendFileSync(logFile(repo), JSON.stringify({ at: new Date().toISOString(), ...row }) + '\n'); } catch {} }
 function blocksFor(repo, session) {
   if (!session) return 0;
-  try { return fs.readFileSync(path.join(git(repo, 'rev-parse', '--absolute-git-dir'), 'review-gate.log'), 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } }).filter(r => r.session === session && r.blocked).length; } catch { return 0; }
+  // Blocks since the last commit let through after 2: the pass is for the next commit only, then counting starts again.
+  const rows = readLog(repo).filter(r => r.session === session); let n = 0;
+  for (const r of rows) { if (r.blocked) n++; else if (/after 2 blocks/.test(r.reason || '')) n = 0; }
+  return n;
 }
 
 let self = ''; try { self = pathToFileURL(fs.realpathSync(process.argv[1] || '')).href; } catch {}
@@ -52,9 +59,15 @@ if (import.meta.url === self) {
   if (cmd === 'install') {
     const repo = path.resolve(arg || '.'), dir = git(repo, 'rev-parse', '--absolute-git-dir');
     if (!dir) { console.error(`${repo} is not a git repository`); process.exit(65); }
-    const hp = git(repo, 'config', '--get', 'core.hooksPath'), hooks = hp ? path.resolve(git(repo, 'rev-parse', '--show-toplevel') || repo, hp) : path.join(dir, 'hooks'), hook = path.join(hooks, 'commit-msg'); fs.mkdirSync(hooks, { recursive: true });
-    if (fs.existsSync(hook) && !fs.readFileSync(hook, 'utf8').includes('review-gate')) fs.renameSync(hook, hook + '.bak');
-    fs.writeFileSync(hook, `#!/bin/sh\n# review-gate (review-policy v2.1)\nexec node ${JSON.stringify(fs.realpathSync(process.argv[1]))} check "$1"\n`, { mode: 0o755 });
+    // --git-path hooks honours core.hooksPath and linked worktrees (their hooks live in the common dir).
+    const hooks = path.resolve(repo, git(repo, 'rev-parse', '--git-path', 'hooks')), hook = path.join(hooks, 'commit-msg'); fs.mkdirSync(hooks, { recursive: true });
+    if (git(repo, 'ls-files', '--error-unmatch', hook) !== null) { console.error(`${hook} is tracked by the repo (core.hooksPath into the tree, e.g. .husky): add 'node <review-gate.mjs> check "$1"' to it by hand instead.`); process.exit(66); }
+    // An existing hook keeps running: it is kept as commit-msg.pre-review-gate and called first.
+    const prev = hook + '.pre-review-gate';
+    if (fs.existsSync(hook) && !fs.readFileSync(hook, 'utf8').includes('review-gate')) { if (fs.existsSync(prev)) { console.error(`${prev} already exists; not overwriting it.`); process.exit(66); } fs.renameSync(hook, prev); }
+    const me = fs.realpathSync(process.argv[1]).replace(/'/g, `'\\''`);
+    // A moved or deleted script must not block every commit: then the hook steps aside.
+    fs.writeFileSync(hook, `#!/bin/sh\n# review-gate (review-policy v2.1)\n[ -x "$0.pre-review-gate" ] && { "$0.pre-review-gate" "$@" || exit $?; }\n[ -f '${me}' ] || exit 0\ncommand -v node >/dev/null 2>&1 || exit 0\nexec node '${me}' check "$1"\n`, { mode: 0o755 });
     console.log(`installed: ${hook} (mode from the base branch's .claude/review.json: ${modeFor(repo)})`);
   } else if (cmd === 'check') {
     const repo = git(process.cwd(), 'rev-parse', '--show-toplevel') || process.cwd(), session = process.env.CLAUDE_CODE_SESSION_ID || '';
@@ -74,10 +87,10 @@ if (import.meta.url === self) {
     if (bad.length) process.exit(1);
   } else if (cmd === 'report') {
     const repo = path.resolve(arg || '.'), dir = git(repo, 'rev-parse', '--absolute-git-dir');
-    let rows = []; try { rows = fs.readFileSync(path.join(dir, 'review-gate.log'), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch {}
+    const rows = readLog(repo);
     console.log(`mode now: ${modeFor(repo)} · logged: ${rows.length} (would block or blocked: ${rows.filter(r => r.blocked || /would block/.test(r.reason)).length}, blocked: ${rows.filter(r => r.blocked).length})`);
     for (const r of rows.slice(-15)) console.log(`  ${r.at.slice(0, 16)} ${r.blocked ? 'BLOCKED' : 'would  '} ${r.subject}  — ${r.reason}`);
-    const base = ['origin/main', 'main', 'origin/master', 'master'].find(ref => git(repo, 'rev-parse', '--verify', '-q', ref) !== null);
+    const base = ['refs/remotes/origin/main', 'refs/heads/main', 'refs/remotes/origin/master', 'refs/heads/master'].find(ref => git(repo, 'rev-parse', '--verify', '-q', ref) !== null);
     if (base) {
       const out = git(repo, 'log', base, '-n', String(Number(process.argv[4]) || 50), '--no-merges', '--format=%h%x1f%s%x1f%B%x1e') || '';
       const bad = out.split('\x1e').map(x => x.trim()).filter(Boolean).map(x => x.split('\x1f')).filter(([, , body]) => !judge(body, 'enforce', 0).ok);
