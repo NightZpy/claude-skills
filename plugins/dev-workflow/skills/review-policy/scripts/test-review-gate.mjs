@@ -56,5 +56,8 @@ ok(M.baseRef(repo) === 'refs/heads/main' && M.modeFor(repo) === 'enforce', 'an o
 { const top = git('rev-parse', 'main').stdout.trim(); git('update-ref', 'refs/remotes/origin/main', top); git('checkout', '-q', 'main');
   fs.writeFileSync(path.join(repo, '.claude/review.json'), '{"gate":"off"}'); git('add', '.'); git('commit', '-q', '--no-verify', '-m', 'local main sets off');
   ok(M.modeFor(repo) === 'enforce', 'a local main saying off does not lower origin/main\'s enforce', M.modeFor(repo)); }
+fs.writeFileSync(path.join(repo, '.claude/review.json'), '{"gate":"constructor"}'); git('add', '.'); git('commit', '-q', '--no-verify', '-m', 'odd gate');
+git('update-ref', 'refs/remotes/origin/main', git('rev-parse', 'main').stdout.trim()); git('update-ref', 'refs/heads/main', git('rev-parse', 'HEAD~1').stdout.trim());
+ok(M.modeFor(repo) === 'observe', 'a gate value that is an object key (constructor) counts as observe, never as a mode', M.modeFor(repo));
 fs.rmSync(repo, { recursive: true, force: true });
 console.log(fails ? `${fails} FAILED` : 'ALL PASS'); process.exit(fails ? 1 : 0);
