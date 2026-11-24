@@ -75,6 +75,12 @@ Read `.claude/review.json` (or a `## Review` section in `CLAUDE.md`) if the repo
 - **A commit gate** with three modes: `off` · `observe` (logs what it would have blocked, to tune false positives) ·
   `enforce` (blocks a commit with no verification; the commit message can explain why; after 2 blocks in a session the
   next one passes so an agent never gets stuck). **New gates start in `observe`.**
+- Ready-made: `node scripts/review-gate.mjs install [repo]` (a commit-msg hook; mode from the base branch's
+  `.claude/review.json` `"gate"`, default observe) and `review-gate.mjs report` (what it logged, and the base branch's
+  commits with no trailer — a hook can be skipped, so check after too). Copy it as is; do not edit a vendored copy.
+- **Skipping hooks is not allowed** (`--no-verify`, `core.hooksPath=/dev/null`, `-c core.hooksPath=`) unless the commit
+  says why in its trailer (`Verified: none — <why>`). Whoever integrates a branch runs
+  `review-gate.mjs range main..<branch>` first: a commit with no valid trailer is sent back, not merged.
 
 ## 3d. Learn from misses (and prune)
 
