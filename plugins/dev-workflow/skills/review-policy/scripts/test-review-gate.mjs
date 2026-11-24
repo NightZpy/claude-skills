@@ -24,5 +24,8 @@ ok(commit('good\n\nVerified: tier=T1 tests=pass review=sonnet rounds=1').status 
 git('checkout', '-q', 'main'); fs.appendFileSync(path.join(repo, 'a'), 'y'); git('add', 'a'); git('commit', '-q', '--no-verify', '-m', 'skipped the hook');
 const rep = spawnSync(process.execPath, [G, 'report', repo], { encoding: 'utf8' }).stdout;
 ok(/mode now: enforce/.test(rep) && /BLOCKED/.test(rep) && /no valid Verified: trailer:/.test(rep) && /skipped the hook/.test(rep), 'report shows blocks and the commits on main with no trailer (the hook can be skipped)', rep);
+const rg = spawnSync(process.execPath, [G, 'range', 'main..work', repo], { encoding: 'utf8' });
+ok(rg.status === 1 && /2 commits, 1 without/.test(rg.stdout) && /no trailer 3/.test(rg.stdout), 'range lists the branch commits with no trailer and fails (merge-time check)', rg.stdout + rg.stderr);
+ok(spawnSync(process.execPath, [G, 'range', 'main;rm', repo], { encoding: 'utf8' }).status === 64, 'range refuses anything but <base>..<head>');
 fs.rmSync(repo, { recursive: true, force: true });
 console.log(fails ? `${fails} FAILED` : 'ALL PASS'); process.exit(fails ? 1 : 0);
