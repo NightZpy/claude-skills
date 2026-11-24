@@ -84,6 +84,19 @@ Read `.claude/review.json` (or a `## Review` section in `CLAUDE.md`) if the repo
 - Track reverts and changes rejected before merge; if they rise, raise the tier for that area.
 - Rules, checklists and test suites only grow if left alone: **prune them on a routine** so they stay worth running.
 
+## 3e. Show the plan and its cost first
+
+Before launching any reviewer, show the plan: **how many agents, which models (provider), how each runs, and the estimated
+tokens**, plus what a 2nd round would add. The user (or the inbox, for an autonomous run with an unusual plan) may swap a
+model, drop or add an agent, change the voting — or say go.
+
+- With the bridge: `node <bridge>/claude/review-plan.mjs plan [--tier T] [--swap opus=sonnet] [--drop astra] [--add haiku:typos] [--set voting=light]`
+  (it suggests the tier from the diff and the repo's T3 list; estimates come from logged runs once a model has 3).
+- Without it: the same table by hand, with these per-run estimates: Haiku ~30k, Sonnet ~65k, Opus ~85k, Fable ~120k,
+  Astra (Codex quota, not Claude's) ~70k; a 2nd round ≈ half.
+- After each review run, log what it spent: `review-plan.mjs log --model <m> --tokens <n> --tier <T>`; `review-plan.mjs cost`
+  shows the week by tier and model.
+
 ## 4. Who runs the reviewers
 
 Roles, not brands: **other provider** = OpenAI models through Codex (Astra today); **Claude** = Sonnet / Opus / Fable.
