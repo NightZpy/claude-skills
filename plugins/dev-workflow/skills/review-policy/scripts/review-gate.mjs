@@ -92,6 +92,7 @@ if (import.meta.url === self) {
     if (bad.length) process.exit(1);
   } else if (cmd === 'report') {
     const repo = path.resolve(arg || '.'), dir = git(repo, 'rev-parse', '--absolute-git-dir');
+    if (!dir) { console.error(`${repo} is not a git repository`); process.exit(65); }
     const rows = readLog(repo);
     console.log(`mode now: ${modeFor(repo)} · logged: ${rows.length} (would block or blocked: ${rows.filter(r => r.blocked || /would block/.test(r.reason)).length}, blocked: ${rows.filter(r => r.blocked).length})`);
     for (const r of rows.slice(-15)) console.log(`  ${r.at.slice(0, 16)} ${r.blocked ? 'BLOCKED' : 'would  '} ${r.subject}  — ${r.reason}`);
