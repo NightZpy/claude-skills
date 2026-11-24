@@ -33,15 +33,26 @@ export function judge(message, mode, blocksThisSession = 0, { merging = false, i
 }
 
 // The mode, from the base branch only (origin/main, else main, else master).
+// The base: local main when the remote copy is missing or behind it (repos that never push), else origin/main; then master.
+export function baseRef(repo) {
+  for (const [remote, local] of [['refs/remotes/origin/main', 'refs/heads/main'], ['refs/remotes/origin/master', 'refs/heads/master']]) {
+    const r = git(repo, 'rev-parse', '--verify', '-q', remote) !== null, l = git(repo, 'rev-parse', '--verify', '-q', local) !== null;
+    if (r && l) return spawnSync('git', ['-C', repo, 'merge-base', '--is-ancestor', remote, local]).status === 0 ? local : remote;
+    if (r || l) return r ? remote : local;
+  }
+  return null;
+}
+// The mode: the strictest of what origin/main and local main say (enforce > observe > off; no file → observe), so a
+// local main can make the gate stricter but never looser than the copy the team shares.
 export function modeFor(repo) {
-  // Full ref names: a local tag or branch called 'main' or 'origin/main' cannot stand in for the base.
+  const rank = { off: 0, observe: 1, enforce: 2 }, modes = [];
   for (const ref of ['refs/remotes/origin/main', 'refs/heads/main', 'refs/remotes/origin/master', 'refs/heads/master']) {
     if (git(repo, 'rev-parse', '--verify', '-q', ref) === null) continue;
     const txt = git(repo, 'show', `${ref}:.claude/review.json`);
-    if (txt === null) return 'observe';
-    try { const g = JSON.parse(txt).gate; return ['off', 'observe', 'enforce'].includes(g) ? g : 'observe'; } catch { return 'observe'; }
+    let g = 'observe'; if (txt !== null) { try { const v = JSON.parse(txt).gate; g = rank[v] !== undefined ? v : 'observe'; } catch { /* unreadable: observe */ } }
+    modes.push(g);
   }
-  return 'observe';
+  return modes.length ? modes.reduce((a, b) => rank[b] > rank[a] ? b : a) : 'observe';
 }
 
 const logFile = repo => path.join(path.resolve(repo, git(repo, 'rev-parse', '--git-common-dir') || '.git'), 'review-gate.log');   // shared by all worktrees
@@ -96,7 +107,7 @@ if (import.meta.url === self) {
     const rows = readLog(repo);
     console.log(`mode now: ${modeFor(repo)} · logged: ${rows.length} (would block or blocked: ${rows.filter(r => r.blocked || /would block/.test(r.reason)).length}, blocked: ${rows.filter(r => r.blocked).length})`);
     for (const r of rows.slice(-15)) console.log(`  ${r.at.slice(0, 16)} ${r.blocked ? 'BLOCKED' : 'would  '} ${r.subject}  — ${r.reason}`);
-    const base = ['refs/remotes/origin/main', 'refs/heads/main', 'refs/remotes/origin/master', 'refs/heads/master'].find(ref => git(repo, 'rev-parse', '--verify', '-q', ref) !== null);
+    const base = baseRef(repo);
     if (base) {
       const out = git(repo, 'log', base, '-n', String(Number(process.argv[4]) || 50), '--no-merges', '--format=%h%x1f%s%x1f%B%x1e') || '';
       const bad = out.split('\x1e').map(x => x.trim()).filter(Boolean).map(x => x.split('\x1f')).filter(([, , body]) => !judge(body, 'enforce', 0).ok);

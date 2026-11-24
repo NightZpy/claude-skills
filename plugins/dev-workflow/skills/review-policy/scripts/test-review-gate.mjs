@@ -49,5 +49,12 @@ fs.rmSync(r2, { recursive: true, force: true });
 const r3 = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'rg3-'))); spawnSync('git', ['-C', r3, 'init', '-q', '-b', 'main']); spawnSync('git', ['-C', r3, 'config', 'core.hooksPath', '.husky']);
 ok(spawnSync(process.execPath, [G, 'install', r3]).status === 66 && !fs.existsSync(path.join(r3, '.husky/commit-msg')), 'a hooks folder inside the tree is refused (nothing written into the repo)');
 fs.rmSync(r3, { recursive: true, force: true });
+// a remote copy that is behind local main (a repo that never pushes) does not hide local main
+git('update-ref', 'refs/remotes/origin/main', git('rev-list', '--max-parents=0', 'main').stdout.trim());
+ok(M.baseRef(repo) === 'refs/heads/main' && M.modeFor(repo) === 'enforce', 'an origin/main behind local main: local main is the base', M.baseRef(repo));
+// local main can raise the mode but not lower it below origin/main
+{ const top = git('rev-parse', 'main').stdout.trim(); git('update-ref', 'refs/remotes/origin/main', top); git('checkout', '-q', 'main');
+  fs.writeFileSync(path.join(repo, '.claude/review.json'), '{"gate":"off"}'); git('add', '.'); git('commit', '-q', '--no-verify', '-m', 'local main sets off');
+  ok(M.modeFor(repo) === 'enforce', 'a local main saying off does not lower origin/main\'s enforce', M.modeFor(repo)); }
 fs.rmSync(repo, { recursive: true, force: true });
 console.log(fails ? `${fails} FAILED` : 'ALL PASS'); process.exit(fails ? 1 : 0);
