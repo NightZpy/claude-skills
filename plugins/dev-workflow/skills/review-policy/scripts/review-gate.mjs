@@ -46,7 +46,7 @@ export function modeFor(repo) {
 
 const logFile = repo => path.join(path.resolve(repo, git(repo, 'rev-parse', '--git-common-dir') || '.git'), 'review-gate.log');   // shared by all worktrees
 function readLog(repo) { try { return fs.readFileSync(logFile(repo), 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } }
-function logLine(repo, row) { try { fs.appendFileSync(logFile(repo), JSON.stringify({ at: new Date().toISOString(), ...row }) + '\n'); } catch {} }
+function logLine(repo, row) { try { fs.appendFileSync(logFile(repo), JSON.stringify({ at: new Date().toISOString(), ...row }) + '\n'); } catch { /* not fatal: the gate never blocks on its own errors */ } }
 function blocksFor(repo, session) {
   if (!session) return 0;
   // Blocks since the last commit let through after 2: the pass is for the next commit only, then counting starts again.
@@ -55,7 +55,7 @@ function blocksFor(repo, session) {
   return n;
 }
 
-let self = ''; try { self = pathToFileURL(fs.realpathSync(process.argv[1] || '')).href; } catch {}
+let self = ''; try { self = pathToFileURL(fs.realpathSync(process.argv[1] || '')).href; } catch { /* not fatal: the gate never blocks on its own errors */ }
 if (import.meta.url === self) {
   const [cmd, arg] = process.argv.slice(2);
   if (cmd === 'install') {
@@ -75,7 +75,7 @@ if (import.meta.url === self) {
     console.log(`installed: ${hook} (mode from the base branch's .claude/review.json: ${modeFor(repo)})`);
   } else if (cmd === 'check') {
     const repo = git(process.cwd(), 'rev-parse', '--show-toplevel') || process.cwd(), session = process.env.CLAUDE_CODE_SESSION_ID || '';
-    let msg = ''; try { msg = fs.readFileSync(arg, 'utf8'); } catch {}
+    let msg = ''; try { msg = fs.readFileSync(arg, 'utf8'); } catch { /* not fatal: the gate never blocks on its own errors */ }
     const gd = git(repo, 'rev-parse', '--absolute-git-dir'), merging = !!gd && fs.existsSync(path.join(gd, 'MERGE_HEAD'));
     const mode = modeFor(repo), v = judge(msg, mode, blocksFor(repo, session), { merging, inHook: true });
     if (!v.ok || v.would) logLine(repo, { mode, session, subject: msg.split('\n')[0].slice(0, 120), reason: v.reason, ...(v.ok ? {} : { blocked: true }) });
