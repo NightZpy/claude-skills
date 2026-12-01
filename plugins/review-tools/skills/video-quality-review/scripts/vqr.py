@@ -917,6 +917,7 @@ def cmd_compare(a):
 
 PAIR_CRITERIA = ("C1", "C2", "C3", "C4", "C5")
 POINTS = {"slight": 1, "clear": 2}
+TRAIT_STATUS = ("present", "own-variant", "absent", "deferred-to-request")
 
 
 def pair_side(d):
@@ -926,7 +927,7 @@ def pair_side(d):
     dur = m["video"]["duration_s"]
     on = os.path.join(d, "onscreen.json")
     rows = [x for x in json.load(open(on)) if "short" in x] if os.path.exists(on) else []
-    side = {"verdict": r["verdict"], "levels": r["levels"],
+    side = {"label": r["label"], "verdict": r["verdict"], "levels": r["levels"],
             "findings": [[f["class"], f["severity"], f["t"][0]] for f in r["findings"]],
             "duration_s": dur,
             "still_fraction": vis["pacing"]["still_fraction"],          # C1: share of frames equal to a neighbour (see SKILL.md)
@@ -946,7 +947,7 @@ def cmd_pair(a):
     sides = {"X": (a.a,) + pa, "Y": (a.b,) + pb}
     if swap:
         sides = {"X": sides["Y"], "Y": sides["X"]}
-    key = {l: {"dir": v[0], "sha256": v[2]["sha256"]} for l, v in sides.items()}
+    key = {l: {"dir": v[0], "sha256": v[2]["sha256"], "label": v[1]["label"]} for l, v in sides.items()}
     if a.reference:
         key["reference"] = "X" if sides["X"][0] == (a.a if a.reference == "a" else a.b) else "Y"
     os.makedirs(a.out, exist_ok=True)
@@ -968,9 +969,12 @@ def cmd_pair(a):
     inp = {"schema": "vqr-pair-input/1", "mode": "reference" if a.reference else "family", "labels": ["X", "Y"],
            "same_audio": same_audio, "beats": "same-timestamps" if same_audio else "structural",
            "X": sides["X"][1], "Y": sides["Y"][1], "strips": sorted(os.path.basename(v) for v in strips.values())}
+    for l in ("X", "Y"):                                  # the judge sees X/Y, never the family label
+        inp[l] = {k: v for k, v in inp[l].items() if k != "label"}
+    kp = a.key_out or a.out.rstrip("/") + ".key.json"      # beside the judge's directory, never inside it
     json.dump(inp, open(os.path.join(a.out, "pair_input.json"), "w"), indent=1)
-    json.dump(key, open(os.path.join(a.out, "key.json"), "w"), indent=1)
-    print(f"wrote: {a.out}/pair_input.json, key.json (controller only), {len(strips)} strips")
+    json.dump(key, open(kp, "w"), indent=1)
+    print(f"wrote: {a.out}/pair_input.json, {len(strips)} strips; key (controller only, keep it out of the judge's reach): {kp}")
 
 
 def pair_outcome(crit, mode, ref=None):
@@ -1021,8 +1025,21 @@ def check_pair(p):
         out, pts = pair_outcome(p["criteria"], mode, ref)
         if p.get("outcome") != out or p.get("points") != pts:
             err.append(f"outcome and points are computed: {out} {pts}; the file says {p.get('outcome')} {p.get('points')}")
-    if len(p.get("controller_check", [])) > 3:
+    cc = p.get("controller_check", [])
+    if len(cc) > 3:
         err.append("controller_check: at most three deciding criteria")
+    for e in cc:
+        if not (isinstance(e, dict) and e.get("criterion") in need and e.get("strip") and e.get("metric")):
+            err.append(f"controller_check entries are {{criterion, strip, metric}} with a criterion of this file; got {e!r}")
+    for c in p.get("criteria", []):
+        if c.get("id") == "C6":
+            for t in c.get("traits", []):
+                if t.get("status") not in TRAIT_STATUS:
+                    err.append(f"C6: trait status must be one of {TRAIT_STATUS}; got {t.get('status')!r}")
+                if t.get("status") == "deferred-to-request" and not t.get("request"):
+                    err.append("C6: a deferred-to-request trait quotes the request that orders it")
+            if not c.get("traits"):
+                err.append("C6: list the traits judged")
     return err, []
 
 
@@ -1037,21 +1054,28 @@ def cmd_unblind(a):
 
 
 def pairs_into_family(fam, pdir):
-    """pairs / ranking / cycles from the vqr-pair/1 files in pdir. Each file needs `videos: [a, b]` (family labels,
-    X = a) — the controller adds it from key.json after the file is frozen."""
-    res, score = {}, {}
-    for f in sorted(os.listdir(pdir)):
-        p = json.load(open(os.path.join(pdir, f))) if f.endswith(".json") else {}
-        if p.get("schema") != "vqr-pair/1":
+    """pairs / ranking / cycles from PDIR/<name>/pair.json, each with its PDIR/<name>.key.json (written by `pair`).
+    The family labels come from the key, never from the judge's file. Every pair needs both orders."""
+    res, score, beats = {}, {}, set()
+    for name in sorted(os.listdir(pdir)):
+        f, kf = os.path.join(pdir, name, "pair.json"), os.path.join(pdir, name + ".key.json")
+        if not os.path.isfile(f):
             continue
-        a, b = p["videos"]
-        w = a if p["outcome"] == "X" else b if p["outcome"] == "Y" else None
-        res.setdefault(tuple(sorted((a, b))), []).append(w)
-    beats = set()
+        if not os.path.isfile(kf):
+            die(f"{name}: no {name}.key.json next to it in {pdir}")
+        p, key = json.load(open(f)), json.load(open(kf))
+        if p.get("schema") != "vqr-pair/1":
+            die(f"{f}: not a vqr-pair/1 file")
+        lab = {"X": key["X"]["label"], "Y": key["Y"]["label"]}
+        if p["outcome"] not in ("X", "Y", "tie"):
+            die(f"{f}: outcome {p['outcome']!r} is not X|Y|tie — mode reference files are not tournament files")
+        res.setdefault(tuple(sorted(lab.values())), []).append(lab.get(p["outcome"]))
     fam["pairs"] = []
     for (a, b), ws in res.items():
-        win = ws[0] if len(set(ws)) == 1 else None
-        fam["pairs"].append({"videos": [a, b], "result": win or "tie", "order_disagreement": len(set(ws)) > 1})
+        if len(ws) != 2:
+            die(f"pair {a}/{b}: {len(ws)} file(s); each pair needs both orders (--swap on the second)")
+        win = ws[0] if ws[0] == ws[1] else None
+        fam["pairs"].append({"videos": [a, b], "result": win or "tie", "order_disagreement": ws[0] != ws[1]})
         score.setdefault(a, 0), score.setdefault(b, 0)
         if win:
             lose = b if win == a else a
@@ -1059,8 +1083,7 @@ def pairs_into_family(fam, pdir):
             score[lose] -= 1
             beats.add((win, lose))
     fam["ranking"] = [sorted(l for l in score if score[l] == v) for v in sorted(set(score.values()), reverse=True)]
-    fam["cycles"] = sorted({tuple(sorted((x, y, z))) for x, y in beats for y2, z in beats if y2 == y and (z, x) in beats})
-    fam["cycles"] = [list(c) for c in fam["cycles"]]
+    fam["cycles"] = [list(c) for c in sorted({tuple(sorted((x, y, z))) for x, y in beats for y2, z in beats if y2 == y and (z, x) in beats})]
     return fam
 
 
@@ -1235,6 +1258,27 @@ def cmd_self_test(_):
         assert pair_outcome([dict(winner="X", margin="clear")], "reference", "X")[0] == "BEHIND"
         assert pair_outcome([dict(winner="Y", margin="slight")], "reference", "X")[0] == "AHEAD"
         assert pair_outcome([dict(winner="par")], "reference", "X")[0] == "AT PAR"
+        rp = {"mode": "reference", "reference": "X", "criteria": [dict(c) for c in crit] + [
+              {"id": "C6", "winner": "par", "confidence": "high", "evidence": {"X": "strip:o", "Y": "strip:o"},
+               "traits": [{"trait": "t", "status": "bogus"}]}], "outcome": "AT PAR", "points": {"X": 0, "Y": 0}}
+        assert any("trait status" in e for e in check_pair(rp)[0])
+        rp["criteria"][-1]["traits"][0]["status"] = "present"
+        assert check_pair(rp)[0] == [], check_pair(rp)
+        rp["controller_check"] = [{"criterion": "C1"}]
+        assert any("controller_check" in e for e in check_pair(rp)[0])
+        for nm, o in (("a", "X"), ("b", "X")):                      # one order only must be an error, two orders a result
+            os.makedirs(f"{tmp}/pp/{nm}", exist_ok=True)
+            json.dump({"schema": "vqr-pair/1", "outcome": o}, open(f"{tmp}/pp/{nm}/pair.json", "w"))
+            json.dump({"X": {"label": "V1"}, "Y": {"label": "V2"}} if nm == "a" else {"X": {"label": "V2"}, "Y": {"label": "V1"}},
+                      open(f"{tmp}/pp/{nm}.key.json", "w"))
+        f_ = pairs_into_family({}, f"{tmp}/pp")
+        assert f_["pairs"][0]["order_disagreement"] and f_["ranking"] == [["V1", "V2"]], f_
+        shutil.rmtree(f"{tmp}/pp/b")
+        try:
+            pairs_into_family({}, f"{tmp}/pp")
+            raise AssertionError("one order must fail")
+        except SystemExit:
+            pass
         print("PASS: vqr self-test")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -1278,6 +1322,7 @@ def main():
     s = sub.add_parser("pair"); s.set_defaults(fn=cmd_pair)
     s.add_argument("a"); s.add_argument("b"); s.add_argument("--out", required=True)
     s.add_argument("--reference", choices=["a", "b"]); s.add_argument("--swap", action="store_true")
+    s.add_argument("--key-out", help="default: <out>.key.json, next to the judge's directory")
     s = sub.add_parser("unblind"); s.set_defaults(fn=cmd_unblind); s.add_argument("family"); s.add_argument("key")
     s = sub.add_parser("self-test"); s.set_defaults(fn=cmd_self_test)
     a = ap.parse_args()

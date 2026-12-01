@@ -19,16 +19,17 @@
    palette roles, texture, type treatment, how things enter and leave, stepped
    or continuous motion, camera, layout grammar, music bed present). Cached.
 3. **Build the pair** (runner) — `vqr.py pair DIR_A DIR_B --out P [--reference a] [--swap]`
-   writes `pair_input.json`, `key.json` (never shown to the judge) and strips:
+   writes `pair_input.json` in `P`, `<P>.key.json` beside it (outside the judge's directory; never shown to the judge) and strips:
    opening (0.5, 1.5, 2.5 s), ending (last 2 s), three beats, and each video's
    longest hold (8 tiles over 2 s: motion cannot be read from one still).
    Shared audio: the same timestamps. Otherwise 25 %, 50 %, 75 % of each
    duration, and `beats: structural` says the beats are not the same sentence.
 4. **Judge the pair** (fresh context). Reads `pair_input.json` and the strips.
-   Never the videos' paths, the single judges' prose, or `key.json`.
+   Never the videos' paths, the single judges' prose, or `<P>.key.json`.
 5. `vqr.py check P/pair.json` until PASS; freeze (sha256).
-6. Mode B: repeat 3–5 for every pair in both orders, add `videos` to each file
-   from `key.json`, then `vqr.py compare <dirs> --pairs <pairs dir> --out family.json`.
+6. Mode B: repeat 3–5 for every pair in both orders, with `P = <pairs dir>/<name>` so the
+   key lands at `<pairs dir>/<name>.key.json`, then `vqr.py compare <dirs> --pairs <pairs dir> --out family.json`.
+   `compare` takes the family labels from the keys, and fails on a pair with one order only or an outcome that is not X|Y|tie.
 
 ## Criteria
 | id | criterion | measured part (`pair_input.json`) | judged part |

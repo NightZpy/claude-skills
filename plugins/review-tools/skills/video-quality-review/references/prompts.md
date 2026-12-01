@@ -140,7 +140,9 @@ content, no subject, no judgement.
 ```
 You compare two videos, X and Y, on craft. Inputs: <P>/pair_input.json and
 these strips: <paths>. Follow references/pair-mode.md "Criteria" exactly.
-Do not guess who or what made either video. Write <P>/pair.json, run check
+Do not guess who or what made either video. Do not reward frame similarity to
+the other video; a different layout or idea is never a loss; cite a metric or
+strip from BOTH X and Y for every criterion. Write <P>/pair.json, run check
 until PASS, reply with the path and the outcome.
 ```
 

@@ -178,8 +178,9 @@ always, with `reference`); `margin` except on `par`; `evidence` for X and Y,
 each naming a `metric:` or `strip:`; `metric_overruled` ⇒ `par` and the id in
 `escalate`; `outcome` and `points` equal to the derived values;
 `controller_check` of at most three entries.
-Before `compare --pairs`, the controller adds `"videos": [labelOf(X),
-labelOf(Y)]` from `key.json` to each frozen file (the judge never sees labels).
+`controller_check` entries are `{"criterion", "strip", "metric"}`; C6 `traits[].status` is
+`present|own-variant|absent|deferred-to-request` (the last quotes `request`).
+`compare --pairs` reads the family labels from `<name>.key.json`, never from this file.
 
 ## `family.json` — written by `vqr.py compare`, completed by the judge
 
