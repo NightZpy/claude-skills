@@ -71,3 +71,7 @@ class and content, never by timestamp.
 
 **Family summary:** the table · the ordering · five to ten differences, most
 decisive first · what was not comparable and why.
+
+When the members do not share a script (a replica against its reference), the
+strips cannot align the same sentence: use the pair mode's structural beats
+(25 / 50 / 75 % of each duration) and say so in `beats`.

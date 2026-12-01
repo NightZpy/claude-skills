@@ -1,7 +1,8 @@
 # Output schemas
 
-Three files. `vqr.py check` validates the first and the third; the second is
-free-form within the shape below.
+Four files plus the family and pair files. `vqr.py check` validates
+`report.json`, `family.json` and `pair.json` (by their `schema` field);
+`notes.json` is written by `notes` and `calibration.json` is not validated.
 
 ## `report.json` — one per video
 
@@ -152,6 +153,34 @@ mapping it onto a panel's own note types is the caller's.
 (for a miss) ∈ `not-sampled`, `seen-not-flagged`, `below-threshold`,
 `no-check-for-it`. `recall` counts hits and misses only.
 
+## `pair.json` — written by the pair judge, validated by `vqr.py check`
+
+```json
+{"schema": "vqr-pair/1", "mode": "reference", "labels": ["X", "Y"],
+ "reference": "X",
+ "input_sha256": "…", "reports_sha256": {"X": "…", "Y": "…"},
+ "reviewer": {"judge": "sonnet", "runner": "haiku", "describer": "haiku"},
+ "same_audio": false, "beats": "structural",
+ "criteria": [
+   {"id": "C1", "winner": "X", "margin": "clear", "kind": "measured",
+    "confidence": "high",
+    "evidence": {"X": "metric:still_fraction=0.42 · strip:hold_X tiles 1–8 differ",
+                 "Y": "metric:still_fraction=0.83 · strip:hold_Y tiles 2–8 identical"}},
+   {"id": "C6", "winner": "par", "kind": "judged", "confidence": "medium",
+    "traits": [{"trait": "paper ground, navy ink", "status": "deferred-to-request",
+                "request": "«fondo #0F172A»"}],
+    "evidence": {"X": "strip:open", "Y": "strip:open"}}],
+ "outcome": "BEHIND", "points": {"X": 4, "Y": 0},
+ "deferred_to_request": [], "controller_check": [], "escalate": ["C1"]}
+```
+(abbreviated: C2–C5 are required too.) `check` requires C1–C5 (C6 only, and
+always, with `reference`); `margin` except on `par`; `evidence` for X and Y,
+each naming a `metric:` or `strip:`; `metric_overruled` ⇒ `par` and the id in
+`escalate`; `outcome` and `points` equal to the derived values;
+`controller_check` of at most three entries.
+Before `compare --pairs`, the controller adds `"videos": [labelOf(X),
+labelOf(Y)]` from `key.json` to each frozen file (the judge never sees labels).
+
 ## `family.json` — written by `vqr.py compare`, completed by the judge
 
 `compare` fills `videos` (label, verdict, levels, counts, classes, finding ids,
@@ -167,3 +196,7 @@ measured numbers, the report's sha256), `same_audio`, `class_matrix`,
 `check` requires `statement`, at least two `videos`, `kind`, `confidence`, and
 every `evidence` entry to be `LABEL:FINDING_ID` of a listed report or
 `table:<column>`.
+
+With `compare --pairs DIR` it also writes `pairs[]` (`videos`, `result`,
+`order_disagreement`), `ranking` (groups, best first, ties together) and
+`cycles`; `ordering` and `ordering_rule` are unchanged.

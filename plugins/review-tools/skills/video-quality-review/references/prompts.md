@@ -124,3 +124,28 @@ quotes" — no paraphrasing, no guessing. If something is unreadable, write
 
 If Haiku hedges on the same crop twice, send that one crop to Sonnet — not the
 whole pass.
+
+## Describer — style traits of a reference (pair mode A)
+
+```
+You are an observational describer. Contact sheets and two motion strips of
+one video: <paths>. List 5 to 8 traits of how it looks and moves that would
+still hold for a different video in the same style (the list in
+pair-mode.md step 3). One line each, with the tile where it is visible. No
+content, no subject, no judgement.
+```
+
+## Pair judge
+
+```
+You compare two videos, X and Y, on craft. Inputs: <P>/pair_input.json and
+these strips: <paths>. Follow references/pair-mode.md "Criteria" exactly.
+Do not guess who or what made either video. Write <P>/pair.json, run check
+until PASS, reply with the path and the outcome.
+```
+
+Mode A only, appended after C1–C5 are written: `The reference is <X|Y>. Its
+traits: <trait sheet>. Now C6.`
+
+Runner, later steps: `vqr.py pair DIR_A DIR_B --out P [--reference a] [--swap]`
+and `vqr.py compare DIRS --pairs PAIRS_DIR --out family.json`.

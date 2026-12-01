@@ -4,7 +4,9 @@ description: >
   Use when reviewing a finished generated video for quality — invoked with a
   video path or URL, or on phrases like "revisa este video", "review this
   video", "qué tal quedó el video" — or when comparing a FAMILY of videos made
-  from the same request. Judges the video AS A VIDEO: what a viewer sees and
+  from the same request. Also when measuring how close a REPLICA is to a
+  REFERENCE video in craft, or ranking several renders of the same script and
+  voice against each other (pair modes). Judges the video AS A VIDEO: what a viewer sees and
   hears. Runs an offline audio pass (never played through speakers), a
   native-frame-rate mechanical pass (flicker, reappearing screens, chopped clip
   edges) and four frame passes at cadences chosen by the rubric, scores six
@@ -103,6 +105,9 @@ show that a voice sounds natural or that a clip is intelligible to a person.
 |---|---|---|
 | video file(s) | yes | one video, or a **family**: N videos made from the same request |
 | the request | yes | topic, language, aspect ratio, duration or range, and any viewer-visible requirement (safe zone, "no subtitles", "logos when named") |
+| `mode` | no | `single` (default) · `family` · `reference` (A) · `tournament` (B) |
+| reference video | mode A | the finished reference file only. Its builder's notes, transcripts and any owner verdict on it are generator records and sealed feedback: not handed over |
+| `key.json` | never | label → profile, tier, cost. The controller keeps it; no judge sees it |
 | neutral labels | family | `V1..Vn`. If none are given, assign them by sorting the files' sha256 — never by filename |
 | transcript | no | see below |
 | `subtitle_source` | no | what made the burned-in subtitles: `script` / `asr:<engine>` / `unknown`. You cannot find this out yourself — it is an internal — and the collusion rule needs it |
@@ -1006,6 +1011,17 @@ When a cap cuts something — forty cuts and twenty strips — choose by the pla
 in step 3 and **list what was dropped in `coverage.dropped`**. A capped pass
 that reports as if it were complete is the sparse-sampling lie in a new place.
 
+## `pacing.still_fraction` — what "held frames" means here
+
+`mechanical.json` → `visual.pacing.still_fraction` is the share of frames whose
+largest pixel change from the previous frame, on a small grayscale thumbnail,
+is ≤ 1.5 of 255. It counts frames that are equal to their neighbour, so a
+style animated "on twos" counts as half still even though it never stops;
+read it with `longest_hold_s` (a run of ≥ 2 s) and the strips of that run.
+It is not mpdecimate's duplicate share and not a share of *changed* frames:
+numbers from other tools do not compare with it, only the same metric across
+videos does. `pair` hands it to the judge; `compare` does not export it.
+
 ## Family mode — N videos from the same request
 
 Use it when several videos answer one request: the same brief given to
@@ -1026,6 +1042,18 @@ different generators, profiles or versions. **Read
 
 Output: one `report.json` per video + `family.json` + a summary (table,
 ordering, five to ten differences, what was not comparable).
+
+## Pair modes — replica vs reference, profile vs profile
+
+Both are family mode plus one step. **Read `references/pair-mode.md` first.**
+
+Every member first gets its own frozen blind review (family steps 1–3). Then a
+fresh judge compares two members at a time on craft criteria, from paired
+metrics and side-by-side strips (`vqr.py pair`); `check` computes the outcome.
+
+A pair result never replaces or softens a single-video verdict.
+**No frame similarity to the reference is ever computed or rewarded**: the
+question is equal craft, not the same video.
 
 ## Calibration — against the owner's feedback, after the freeze
 
@@ -1141,8 +1169,10 @@ need exactly the database and log access this reviewer is denied:
   "no subtitles", "logos when named" — are not configuration; they go in
   `requirements`.)
 - Pipeline integrity.
-- Cost and efficiency — in family mode too: which video was cheaper is not
-  something this review knows.
+- Cost and efficiency — in family and pair modes too. Judges rank blind
+  labels. Whether a dearer tier is worth it is answered outside the review:
+  the controller joins the frozen ranking with its own `key.json`
+  (`vqr.py unblind`), after every pair file is frozen.
 
 They are not worthless — they belong to an automated audit that runs *beside*
 this review, not inside it.

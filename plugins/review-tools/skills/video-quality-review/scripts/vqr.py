@@ -515,6 +515,14 @@ def cmd_onscreen(a):
                 start = t
             prev = t
     rows.sort(key=lambda r: r["t0"])
+    ts = sorted({float(m_.group(1)) for f in by_file for m_ in [re.search(r"_t(\d+\.\d+)", f)] if m_})
+    gaps = sorted(b - a_ for a_, b in zip(ts, ts[1:]))
+    step = gaps[len(gaps) // 2] if gaps else 0.0
+    for r in rows:                                       # dwell: first to last sampled frame plus one sampling step
+        r["chars"] = len(r["text"])
+        r["dwell_s"] = round(r["t1"] - r["t0"] + step, 2)
+        r["need_s"] = round(max(1.0, r["chars"] / 17), 2)    # ~17 chars/s reading speed, chosen by us
+        r["short"] = r["dwell_s"] < r["need_s"]
     json.dump(rows, open(a.out, "w"), indent=1, ensure_ascii=False)
     print(f"wrote: {a.out} ({len(rows)} showings of {len(seen)} texts" + (f"; {bad} unreadable lines skipped" if bad else "") + ")")
 
@@ -795,7 +803,8 @@ def check_family(fam):
 
 def cmd_check(a):
     r = json.load(open(a.report))
-    err, warn = check_family(r) if r.get("schema", "").startswith("vqr-family") else check_report(r)
+    sch = r.get("schema", "")
+    err, warn = check_family(r) if sch.startswith("vqr-family") else check_pair(r) if sch.startswith("vqr-pair/") else check_report(r)
     for w in warn:
         print("WARN ", w)
     for e in err:
@@ -885,6 +894,8 @@ def cmd_compare(a):
            "class_matrix": {c: [v["label"] for v in vids if c in v["classes"]] for c in classes},
            "ordering": order, "ordering_rule": "verdict, then S4, S3, S2 counts; labels sharing a list are tied",
            "differences": []}
+    if a.pairs:
+        fam = pairs_into_family(fam, a.pairs)
     json.dump(fam, open(a.out, "w"), indent=1, ensure_ascii=False)
     print("| video | verdict | D1 | D2 | D3 | D4 | D5 | D6 | S4/S3/S2/S1 | S3+/min | dur | LUFS | cuts/min | flashes |")
     print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
@@ -900,6 +911,157 @@ def cmd_compare(a):
         print(f"same audio track: {s['videos']} (envelope r={s['envelope_r']}) — D2 differences between them are not real")
     print(f"classes not shared by all: " + "; ".join(f"{c}→{ls}" for c, ls in fam["class_matrix"].items() if len(ls) < len(vids)))
     print(f"wrote: {a.out} — add the judged entries to 'differences', then run check on it")
+
+
+# ---------------------------------------------------------------- pair modes (replica vs reference, profile vs profile)
+
+PAIR_CRITERIA = ("C1", "C2", "C3", "C4", "C5")
+POINTS = {"slight": 1, "clear": 2}
+
+
+def pair_side(d):
+    """Per-video numbers for the judge: measured parts only, no paths, no prose."""
+    r, m = json.load(open(os.path.join(d, "report.json"))), json.load(open(os.path.join(d, "mechanical.json")))
+    vis, au = m["visual"], m.get("audio") or {}
+    dur = m["video"]["duration_s"]
+    on = os.path.join(d, "onscreen.json")
+    rows = [x for x in json.load(open(on)) if "short" in x] if os.path.exists(on) else []
+    side = {"verdict": r["verdict"], "levels": r["levels"],
+            "findings": [[f["class"], f["severity"], f["t"][0]] for f in r["findings"]],
+            "duration_s": dur,
+            "still_fraction": vis["pacing"]["still_fraction"],          # C1: share of frames equal to a neighbour (see SKILL.md)
+            "longest_hold_s": vis["pacing"]["longest_hold_s"],
+            "cuts_per_min": vis["pacing"]["cuts_per_min"],              # C2: context, never a winner by itself
+            "short_dwell_share": round(sum(x["short"] for x in rows) / len(rows), 2) if rows else None,
+            "empty_band_share": round(sum(e["t"][1] - e["t"][0] for e in vis["empty_bands"]) / dur, 2),   # C4
+            "lufs": au.get("integrated_lufs"), "true_peak": au.get("true_peak_dbtp"),                  # C5
+            "continuous_bed": au.get("continuous_bed"),
+            "longest_speech_gap_s": max([g["s"] for g in au.get("speech_gaps", [])] or [0])}
+    return side, m["video"], vis, au.get("envelope_100ms_db", [])
+
+
+def cmd_pair(a):
+    pa, pb = pair_side(a.a), pair_side(a.b)
+    swap = (int(hashlib.sha256((pa[1]["sha256"] + pb[1]["sha256"]).encode()).hexdigest(), 16) % 2 == 0) != bool(a.swap)
+    sides = {"X": (a.a,) + pa, "Y": (a.b,) + pb}
+    if swap:
+        sides = {"X": sides["Y"], "Y": sides["X"]}
+    key = {l: {"dir": v[0], "sha256": v[2]["sha256"]} for l, v in sides.items()}
+    if a.reference:
+        key["reference"] = "X" if sides["X"][0] == (a.a if a.reference == "a" else a.b) else "Y"
+    os.makedirs(a.out, exist_ok=True)
+    c = corr(pa[3], pb[3]) if pa[3] and pb[3] else None
+    same_audio = c is not None and c >= 0.97
+    d0 = min(v[2]["duration_s"] for v in sides.values())
+
+    def row(f):
+        return [(l, sides[l][2]["path"], f(sides[l][2]["duration_s"])) for l in ("X", "Y")]
+    beat = (lambda d: [d0 * q for q in (0.25, 0.5, 0.75)]) if same_audio else (lambda d: [d * q for q in (0.25, 0.5, 0.75)])
+    strips = {}
+    for name, f in (("open", lambda d: [0.5, 1.5, 2.5]), ("end", lambda d: [d - 2.0, d - 1.0, d - 0.1]), ("beats", beat)):
+        strips[name] = strip(os.path.join(a.out, f"{name}.jpg"), row(f), cols=3)
+    for l in ("X", "Y"):                                  # the longest hold, 8 tiles: a held document or a frozen scene?
+        holds = sides[l][3]["holds"]
+        if holds:
+            t0 = holds[0]["t"][0]
+            strips[f"hold_{l}"] = strip(os.path.join(a.out, f"hold_{l}.jpg"), [(l, sides[l][2]["path"], [t0 + k * 0.25 for k in range(8)])], cols=4)
+    inp = {"schema": "vqr-pair-input/1", "mode": "reference" if a.reference else "family", "labels": ["X", "Y"],
+           "same_audio": same_audio, "beats": "same-timestamps" if same_audio else "structural",
+           "X": sides["X"][1], "Y": sides["Y"][1], "strips": sorted(os.path.basename(v) for v in strips.values())}
+    json.dump(inp, open(os.path.join(a.out, "pair_input.json"), "w"), indent=1)
+    json.dump(key, open(os.path.join(a.out, "key.json"), "w"), indent=1)
+    print(f"wrote: {a.out}/pair_input.json, key.json (controller only), {len(strips)} strips")
+
+
+def pair_outcome(crit, mode, ref=None):
+    pts = {"X": 0, "Y": 0}
+    for c in crit:
+        if c.get("winner") in pts:
+            pts[c["winner"]] += POINTS[c["margin"]]
+    if mode == "reference":
+        lost = [c for c in crit if c.get("winner") == ref]       # criteria the replica lost
+        won = [c for c in crit if c.get("winner") in ("X", "Y") and c["winner"] != ref]
+        if lost:
+            out = "CLOSE" if len(lost) <= 2 and all(c["margin"] == "slight" for c in lost) else "BEHIND"
+        else:
+            out = "AHEAD" if won else "AT PAR"
+    else:
+        out = "X" if pts["X"] > pts["Y"] else "Y" if pts["Y"] > pts["X"] else "tie"
+    return out, pts
+
+
+def check_pair(p):
+    err = []
+    mode, ref = p.get("mode"), p.get("reference")
+    if mode not in ("reference", "family"):
+        err.append("mode must be reference|family")
+    if mode == "reference" and ref not in ("X", "Y"):
+        err.append("mode reference needs reference: X|Y")
+    need = PAIR_CRITERIA + (("C6",) if mode == "reference" else ())
+    got = [c.get("id") for c in p.get("criteria", [])]
+    if got != list(need):
+        err.append(f"criteria must be exactly {list(need)} in order (C6 only, and always, with a reference); got {got}")
+    for c in p.get("criteria", []):
+        cid = c.get("id")
+        if c.get("winner") not in ("X", "Y", "par"):
+            err.append(f"{cid}: winner must be X|Y|par")
+        if c.get("winner") != "par" and c.get("margin") not in POINTS:
+            err.append(f"{cid}: margin must be slight|clear unless par")
+        if c.get("confidence") not in ("high", "medium", "low"):
+            err.append(f"{cid}: confidence must be high|medium|low")
+        for l in ("X", "Y"):
+            if not re.search(r"(metric|strip):", str(c.get("evidence", {}).get(l, ""))):
+                err.append(f"{cid}: evidence for {l} must name a metric: or strip: (both sides or nothing)")
+        if c.get("metric_overruled"):
+            if c.get("winner") != "par":
+                err.append(f"{cid}: metric_overruled means winner par")
+            if cid not in p.get("escalate", []):
+                err.append(f"{cid}: metric_overruled must be in escalate")
+    if not err:
+        out, pts = pair_outcome(p["criteria"], mode, ref)
+        if p.get("outcome") != out or p.get("points") != pts:
+            err.append(f"outcome and points are computed: {out} {pts}; the file says {p.get('outcome')} {p.get('points')}")
+    if len(p.get("controller_check", [])) > 3:
+        err.append("controller_check: at most three deciding criteria")
+    return err, []
+
+
+def cmd_unblind(a):
+    """Controller only: join the frozen ranking with key.json ({label: {"profile": .., "cost": ..}}). Prints, judges nothing."""
+    fam, key = json.load(open(a.family)), json.load(open(a.key))
+    print("ranking (best first, ties share a group):")
+    for g in fam.get("ranking", []):
+        print("  " + " = ".join(f"{l} -> {key.get(l)}" for l in g))
+    for c in fam.get("cycles", []):
+        print(f"  cycle: {c}")
+
+
+def pairs_into_family(fam, pdir):
+    """pairs / ranking / cycles from the vqr-pair/1 files in pdir. Each file needs `videos: [a, b]` (family labels,
+    X = a) — the controller adds it from key.json after the file is frozen."""
+    res, score = {}, {}
+    for f in sorted(os.listdir(pdir)):
+        p = json.load(open(os.path.join(pdir, f))) if f.endswith(".json") else {}
+        if p.get("schema") != "vqr-pair/1":
+            continue
+        a, b = p["videos"]
+        w = a if p["outcome"] == "X" else b if p["outcome"] == "Y" else None
+        res.setdefault(tuple(sorted((a, b))), []).append(w)
+    beats = set()
+    fam["pairs"] = []
+    for (a, b), ws in res.items():
+        win = ws[0] if len(set(ws)) == 1 else None
+        fam["pairs"].append({"videos": [a, b], "result": win or "tie", "order_disagreement": len(set(ws)) > 1})
+        score.setdefault(a, 0), score.setdefault(b, 0)
+        if win:
+            lose = b if win == a else a
+            score[win] += 1
+            score[lose] -= 1
+            beats.add((win, lose))
+    fam["ranking"] = [sorted(l for l in score if score[l] == v) for v in sorted(set(score.values()), reverse=True)]
+    fam["cycles"] = sorted({tuple(sorted((x, y, z))) for x, y in beats for y2, z in beats if y2 == y and (z, x) in beats})
+    fam["cycles"] = [list(c) for c in fam["cycles"]]
+    return fam
 
 
 # ---------------------------------------------------------------- transcribe, doctor
@@ -1054,12 +1216,25 @@ def cmd_self_test(_):
         open(f"{tmp}/d/a.jsonl", "w").write("\n".join(json.dumps({"file": f"p1_t{t:07.2f}.jpg", "texts": [
             {"text": "CHIPS", "role": "heading"}, {"text": "sub", "role": "subtitle"}]}) for t in (1, 3, 5, 21)) + "\nnot json\n")
         cmd_onscreen(argparse.Namespace(dir=f"{tmp}/d", out=f"{tmp}/o.json", gap=2.5))
-        assert json.load(open(f"{tmp}/o.json")) == [{"t0": 1.0, "t1": 5.0, "text": "CHIPS"}, {"t0": 21.0, "t1": 21.0, "text": "CHIPS"}]
+        rows_ = json.load(open(f"{tmp}/o.json"))
+        assert [(r["t0"], r["t1"], r["text"]) for r in rows_] == [(1.0, 5.0, "CHIPS"), (21.0, 21.0, "CHIPS")]
+        assert all({"chars", "dwell_s", "need_s", "short"} <= set(r) for r in rows_)
         cmd_around(argparse.Namespace(video=f"{tmp}/clip.mp4", dir=f"{tmp}/ar", at="2.0", before=0.5, after=0.5, step=0.25,
                                       crop=None, prefix="cut", width=160))
         assert os.path.getsize(f"{tmp}/ar/cut_t0002.00.jpg") > 1000
         errs, _ = check_report(dict(rep, findings=[dict(good, fix={"formulable": False, "why": "which number is right needs the source"})]))
         assert errs == [], errs
+        crit = [{"id": c, "winner": "par", "confidence": "high", "evidence": {"X": "metric:a", "Y": "strip:b"}} for c in PAIR_CRITERIA]
+        pr = {"mode": "family", "criteria": [dict(c) for c in crit], "outcome": "tie", "points": {"X": 0, "Y": 0}}
+        assert check_pair(pr)[0] == [], check_pair(pr)
+        pr["criteria"][0].update(winner="X", margin="clear")
+        assert check_pair(pr)[0], "outcome must be computed"
+        pr["outcome"], pr["points"] = "X", {"X": 2, "Y": 0}
+        assert check_pair(pr)[0] == []
+        assert pair_outcome([dict(winner="X", margin="slight")], "reference", "X") == ("CLOSE", {"X": 1, "Y": 0})
+        assert pair_outcome([dict(winner="X", margin="clear")], "reference", "X")[0] == "BEHIND"
+        assert pair_outcome([dict(winner="Y", margin="slight")], "reference", "X")[0] == "AHEAD"
+        assert pair_outcome([dict(winner="par")], "reference", "X")[0] == "AT PAR"
         print("PASS: vqr self-test")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -1099,7 +1274,11 @@ def main():
     s = sub.add_parser("check"); s.set_defaults(fn=cmd_check); s.add_argument("report")
     s = sub.add_parser("notes"); s.set_defaults(fn=cmd_notes); s.add_argument("report"); s.add_argument("--out")
     s = sub.add_parser("compare"); s.set_defaults(fn=cmd_compare)
-    s.add_argument("dirs", nargs="+"); s.add_argument("--out", required=True)
+    s.add_argument("dirs", nargs="+"); s.add_argument("--out", required=True); s.add_argument("--pairs")
+    s = sub.add_parser("pair"); s.set_defaults(fn=cmd_pair)
+    s.add_argument("a"); s.add_argument("b"); s.add_argument("--out", required=True)
+    s.add_argument("--reference", choices=["a", "b"]); s.add_argument("--swap", action="store_true")
+    s = sub.add_parser("unblind"); s.set_defaults(fn=cmd_unblind); s.add_argument("family"); s.add_argument("key")
     s = sub.add_parser("self-test"); s.set_defaults(fn=cmd_self_test)
     a = ap.parse_args()
     a.fn(a)
